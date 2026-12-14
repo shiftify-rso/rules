@@ -1,34 +1,33 @@
-﻿# `rules` — Service Spec
+# `rules` — Service Spec
 
 ## Purpose
 - **Tier:** scheduling-generic (general SPEC §10)
-- **Responsibility:** Own configurable scheduling rules, validate proposed assignments, and later cache public holidays.
-- **Initial validation:** a fixed Slovenian adult employee baseline plus the employee's saved recurring weekly availability. Organization rule CRUD is retained, but custom rules are not evaluated yet. No age or student data/rules.
-- **Limit:** validation is a first check set, not a legal compliance certificate. It assumes a regular 40-hour week without overtime, uses 12-hour daily rest because work-pattern exceptions are not modeled, and evaluates weekly rest in rolling seven-day UTC windows using the supplied schedule snapshot. Intra-shift breaks, overtime exceptions, collective-agreement differences, and work outside Shiftify are not checked yet. Schedule publishing remains disabled.
+- **Responsibility:** own each organization's scheduling rules (general SPEC §3), validate proposed schedules against them, and later cache public holidays.
+- **Limit:** validation is a first check set, not a legal compliance certificate (see README → Default rules).
 
 ## Resolved open decisions
 | ID | Choice | Why |
 |---|---|---|
-| O-db (rules) | PostgreSQL database `rules` on `services-db`, with `org_id` and forced RLS | Matches the general SPEC database baseline |
-| O-api (rules) | Admin-only REST CRUD under `/v1/rules`; department scope overrides global rules of the same type; RFC 9457 errors | Lets the UI manage policy independently from internal validation |
-| O-proto (validate) | gRPC `shiftify.rules.v1.RulesValidator/Validate` on port 9090; request carries the complete proposed schedule snapshot and manager/admin JWT is forwarded in gRPC metadata | Follows the general validation input and allows rules to read availability through its protected API |
-| O-law (initial validator) | Hard: >40 scheduled hours per Monday–Sunday week, <12 hours between consecutive shifts, <24 continuous weekly rest hours, overlap with `unavailable`. Soft: overlap with `prefer_not`. `prefer` is not a violation. | Ordinary-employee baseline; no overtime approval, uneven-shift or under-18 rules are modeled |
-| O-senior (initial behavior) | Store `min_seniority_count` as configurable hard or soft rule data; the one-senior warning is off unless configured and is not evaluated yet | Preserve the later extension without changing current checks |
-| O-age (initial behavior) | No age/student data or enforcement | First version treats everyone as ordinary employees |
-| O-holidays (provider/cache) | Calendarific; cache per country and year | Follows the general SPEC default; later work |
+| O-db (rules) | PostgreSQL database `rules` on `services-db`, with `org_id` and forced RLS | General SPEC database baseline |
+| O-api (rules) | REST CRUD under `/v1/rules`: admins write, admins and managers read; RFC 9457 errors with `code` and `field` | The UI manages policy; managers see what applies |
+| O-effective | A department rule overrides the global rule of its type, which overrides the built-in default (config `rules.defaults`). A disabled rule turns its type off at its scope | Every organization starts with a sensible baseline, with no seeding job |
+| O-defaults | `max_hours_per_week` 40 h, `min_rest_between_shifts` 12 h, `max_consecutive_days` 6 (all hard), `respect_unavailability` (hard), `respect_preferences` (soft, weight 1) | Slovenian baseline for ordinary employees (ZDR-1); 6 days in a row stands in for 24 h weekly rest |
+| O-proto (validate) | gRPC `shiftify.rules.v1.RulesValidator/Validate` on port 9090. The request carries one schedule's shifts and assignments plus the organization's IANA time zone; the organization comes only from the caller's JWT in metadata | Snapshot validation as in general SPEC §3; no org id in messages to trust |
+| O-validated | Evaluated now: `max_hours_per_day`, `max_hours_per_week`, `min_rest_between_shifts` (overlap counts), `max_consecutive_days`, `respect_unavailability`, `respect_preferences`. Stored only: seniority, skills, contract hours, fair distribution | Those need staff data or are solver objectives |
+| O-strictest | Per-employee totals (day, week, consecutive days) use the strictest rule among the shifts involved | One employee can work in departments with different overrides |
+| O-availability | One call to availability's batch read (`GET /v1/availability/employees?ids=`, ≤100 ids a call) with the caller's token, only when an availability rule applies; Resilience4j retry, circuit breaker, bulkhead | One round trip per validation instead of one per employee |
+| O-age | No age or student data or rules | First version treats everyone as an ordinary employee |
+| O-holidays | Calendarific; cache per country and year | General SPEC default; later work |
 
 ## Owned data
-- `rules`: `id`, `org_id`, `type`, `scope` (`global` or `department`), optional `department_id`, `hard`, `weight`, JSON `params`, `enabled`, timestamps.
-- `public_holidays`: future cache owned by this service.
-- Legal checks are fixed validator code, separate from organization-managed rule rows. Editing a rule cannot disable or weaken these checks. Configurable CRUD is implemented in this service but custom rule rows are not evaluated by this validation slice.
-- Each database transaction sets `app.org_id` from the authenticated JWT. Tenant tables use `ENABLE` and `FORCE ROW LEVEL SECURITY`.
+- `rules`: `id`, `org_id`, `type`, `scope` (`global` or `department`), optional `department_id`, `hard`, `weight`, JSON `params`, `enabled`, timestamps. One rule per type per scope.
+- `public_holidays`: future cache.
+- Each transaction sets `app.org_id` from the JWT; tables use `ENABLE` and `FORCE ROW LEVEL SECURITY`.
 
 ## API
-- REST contract: [`contracts/openapi.yaml`](contracts/openapi.yaml).
-- `POST /v1/rules`, `GET /v1/rules`, `GET /v1/rules/{id}`, `PUT /v1/rules/{id}`, `DELETE /v1/rules/{id}` manage rule data.
-- gRPC contract: [`contracts/rules.proto`](contracts/rules.proto). `Validate` accepts shifts and assignments for one proposed schedule, checks org id against JWT, then returns hard legal/availability violations and soft preference warnings. It does not mutate schedule state.
-- `can_publish` means no hard conflicts were found in this limited check set. Schedule keeps publishing disabled until full legal checks and override flow exist.
-- A failure to load availability is gRPC `UNAVAILABLE`, never an empty/clean result.
+- REST: [`contracts/openapi.yaml`](contracts/openapi.yaml). `GET /v1/rules/defaults` lists the built-in defaults.
+- gRPC: [`contracts/rules.proto`](contracts/rules.proto); callers copy it. `Validate` is read-only and returns every violation; a violation's `rule_id` is the rule's id or `default:<type>`. The caller decides what blocks publishing (any hard violation).
+- Days and weeks (Monday–Sunday) are local to `time_zone`; a shift counts on the day it starts.
 
 ## Events
 | Direction | Event | Schema (Apicurio ID) | Notes |
@@ -39,25 +38,20 @@
 | Needs | From | Mechanism | Protocol |
 |---|---|---|---|
 | Rule storage | `services-db`, database `rules` | Transaction | JDBC |
-| Weekly employee availability | `availability` | Read for every assigned employee; forward caller JWT | REST |
+| Weekly availability | `availability` | Batch read with the caller's JWT | REST |
 | Validation callers | `schedule`, later `swap` and `autoscheduler` | Synchronous validation | gRPC |
 
 ## Failure behaviour
-- Database unavailable: CRUD fails with 503; readiness is false.
-- Availability unavailable or caller token rejected: validation returns `UNAVAILABLE`; callers must show validation unavailable and not treat it as clean.
-- Availability read uses a 2-second connect timeout and 3-second response timeout.
-- `unavailable` is hard. `prefer_not` returns a soft warning. `prefer` is not a violation.
+- Database down: CRUD answers 503; readiness is false.
+- Availability unreadable (down, timeout, open circuit, token rejected): `Validate` answers `UNAVAILABLE`, never a clean result.
+- Availability timeouts: 2 s connect, 2 s read, one retry, so a call stays under schedule's 5 s deadline.
 
 ## Config & secrets
-- `RULES_DB_URL`, `RULES_DB_USER`, `RULES_DB_PASSWORD`.
-- `RULES_JWT_ISSUER_URI`, `RULES_JWT_JWK_SET_URI`.
+- `RULES_DB_URL`, `RULES_DB_USER`, `RULES_DB_PASSWORD`; `RULES_JWT_ISSUER_URI`, `RULES_JWT_JWK_SET_URI`.
 - `RULES_AVAILABILITY_BASE_URL` (default `http://availability`).
-- Future provider secret: `RULES_HOLIDAYS_API_KEY`; never commit values.
+- `rules.defaults` in `application.yaml`; checked at startup like an admin's rules.
+- Future: `RULES_HOLIDAYS_API_KEY` (Sealed Secret; never commit values).
 
-## Acceptance checks
-- Manager/admin JWT required for gRPC; request `organization_id` must match token `org_id`.
-- Check the 40-hour weekly baseline, 12-hour consecutive-shift rest, 24-hour rolling weekly rest, hard `unavailable` overlap, soft `prefer_not` overlap, and fail-closed behavior when availability is down.
-- Tenant rule CRUD stays isolated. Custom rule rows and the optional senior warning are not part of this validator slice.
-
-## Legal basis and incomplete coverage
-ZDR-1 Article 143 gives the regular full-time baseline of 40 hours per week absent another lawful full-time definition. Article 155 gives 12 hours of daily rest, or 11 hours when working time is unevenly or temporarily redistributed; the employee model lacks that distinction, so 12 hours is used. Article 156 requires 24 uninterrupted hours of weekly rest in each seven-day period, with an averaging exception over 14 days. The initial checker uses rolling seven-day UTC windows because the organization IANA time zone is not modeled and evaluates only the supplied snapshot, so neighboring schedule periods and work outside Shiftify can affect correctness. Overtime (Article 144), intra-shift breaks (Article 154), and special collective-agreement regimes remain outside this check set. Sources: [ZDR-1 on PISRS](https://pisrs.si/pregledNpb?idPredpisa=ZAKO5944&idPredpisaChng=ZAKO8096), [SPOT work conditions](https://spot.gov.si/sl/poslovanje/zaposlovanje-in-delovno-razmerje/delovno-razmerje/delovni-pogoji-pri-delovnem-razmerju).
+## Known limits
+- `Validate` needs the admin or manager role, so employee-initiated swaps can't call it with their own token yet.
+- Only the supplied snapshot is checked: shifts in neighbouring schedules and work outside Shiftify are not seen.

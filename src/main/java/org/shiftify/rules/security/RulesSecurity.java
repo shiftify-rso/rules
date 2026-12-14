@@ -28,9 +28,9 @@ class RulesSecurity {
 
     @Bean
     @GlobalServerInterceptor
-    AuthenticationProcessInterceptor grpcSecurity(GrpcSecurity grpc) throws Exception {
+    AuthenticationProcessInterceptor grpcAuthentication(GrpcSecurity grpc) throws Exception {
         return grpc.authorizeRequests(requests -> requests.allRequests().authenticated())
-                .oauth2ResourceServer(Customizer.withDefaults()).build();
+                .oauth2ResourceServer(resource -> resource.jwt(Customizer.withDefaults())).build();
     }
 
     @Bean

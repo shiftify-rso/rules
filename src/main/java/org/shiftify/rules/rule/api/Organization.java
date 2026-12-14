@@ -1,20 +1,23 @@
 package org.shiftify.rules.rule.api;
 
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Optional;
 import java.util.UUID;
 
+/** The caller's organization: only ever the access token's {@code org_id} claim (general SPEC §1). */
 public final class Organization {
-    private Organization() {}
+    private Organization() {
+    }
 
-    public static UUID from(Jwt jwt) {
-        Object claim = jwt.getClaims().get("org_id");
-        if (claim instanceof String value) {
-            try { return UUID.fromString(value); } catch (IllegalArgumentException ignored) { }
+    public static Optional<UUID> of(Jwt token) {
+        if (token.getClaims().get("org_id") instanceof String value) {
+            try {
+                return Optional.of(UUID.fromString(value));
+            } catch (IllegalArgumentException notAUuid) {
+                return Optional.empty();
+            }
         }
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                "The access token must carry the caller's organization as a UUID org_id claim.");
+        return Optional.empty();
     }
 }

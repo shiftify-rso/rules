@@ -21,9 +21,18 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-grpc-server")
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-aspectj")
+    implementation("io.github.resilience4j:resilience4j-spring-boot4:2.4.0")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+// contracts/rules.proto is the contract other services copy; it is also what this service compiles.
+sourceSets { main { proto { srcDir("contracts") } } }
 
 protobuf {
     plugins { maybeCreate("grpc") }
@@ -31,3 +40,4 @@ protobuf {
 }
 
 tasks.jar { enabled = false }
+tasks.test { useJUnitPlatform() }

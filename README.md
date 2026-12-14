@@ -1,4 +1,4 @@
-﻿# rules
+# rules
 
 Configurable scheduling rules and the shared schedule validator.
 
@@ -12,14 +12,23 @@ Part of [Shiftify](https://github.com/shiftify-rso/shiftify). See the [general s
 
 ## Status
 
-Tenant-scoped REST rule storage and gRPC `Validate` are implemented. The current validator checks a limited ordinary-employee baseline plus saved weekly availability:
+- Rule CRUD (`/v1/rules`) for all rule types of general SPEC §3, tenant-isolated with row-level security.
+- gRPC `Validate` evaluates each organization's effective rules: department rule → global rule → built-in default. Evaluated types: hours per day and week, rest between shifts (overlaps included), consecutive days, unavailability (hard) and preferences (soft). Seniority, skills, contract hours and fair distribution are stored but not evaluated yet.
+- Availability is read in one batch call with the caller's token. If it can't be read, `Validate` answers `UNAVAILABLE`, never a clean result.
 
-- Hard: over 40 scheduled hours in a Monday–Sunday week, less than 12 hours between consecutive shifts, less than 24 continuous hours of weekly rest in a rolling seven-day window, or overlap with `unavailable` time.
-- Soft: overlap with `prefer_not` time. `prefer` time is not a violation.
+## Default rules
 
-Organization rule CRUD still works, but custom rules and the senior warning are not evaluated yet. No age or student rules are applied. Weekly-rest windows currently use UTC boundaries and the supplied schedule snapshot only. This is not a complete legal compliance check: overtime, statutory breaks, 14-day averaging, sector-specific agreements and work outside Shiftify are not yet modeled, so schedule publishing remains disabled. See [SPEC.md](SPEC.md) for assumptions and official sources.
+Every organization starts with these (config `rules.defaults`); its own global rule of a type replaces the default, and a disabled one turns it off.
 
-A failed availability lookup returns gRPC `UNAVAILABLE`; it never becomes a clean validation. The manager/admin JWT is forwarded to the existing protected availability endpoint.
+| Rule | Default | Basis |
+|---|---|---|
+| `max_hours_per_week` | 40 h, hard | ZDR-1 Art. 143, regular full time |
+| `min_rest_between_shifts` | 12 h, hard | ZDR-1 Art. 155 (11 h only with uneven working time, not modelled) |
+| `max_consecutive_days` | 6, hard | Approximates Art. 156: 24 h of weekly rest in every 7 days |
+| `respect_unavailability` | hard | |
+| `respect_preferences` | soft, weight 1 | |
+
+This is a first check set, not a legal compliance certificate: overtime (Art. 144), breaks (Art. 154), 14-day averaging, collective agreements and work outside Shiftify aren't modelled. Sources: [ZDR-1 on PISRS](https://pisrs.si/pregledNpb?idPredpisa=ZAKO5944&idPredpisaChng=ZAKO8096), [SPOT](https://spot.gov.si/sl/poslovanje/zaposlovanje-in-delovno-razmerje/delovno-razmerje/delovni-pogoji-pri-delovnem-razmerju).
 
 ## Run
 
@@ -27,6 +36,7 @@ Needs Java 25 and a PostgreSQL `rules` database.
 
 ```sh
 ./gradlew bootRun
+./gradlew test    # unit tests + Testcontainers (needs Docker)
 ```
 
 For kind, from `../infra`: `make up PROFILE=all SERVICES=rules`.

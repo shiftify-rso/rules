@@ -39,3 +39,37 @@ management:
 rules:
   availability:
     base-url: ${RULES_AVAILABILITY_BASE_URL:http://availability}
+    connect-timeout: 2s
+    read-timeout: 2s # with one retry this stays under schedule's 5 s deadline
+  # Rules every organization starts with; its own global rule of a type replaces the default, a disabled one turns
+  # it off. The Slovenian baseline for ordinary employees (ZDR-1; README → Default rules).
+  defaults:
+    - {type: max_hours_per_week, hard: true, params: {hours: 40}}
+    - {type: min_rest_between_shifts, hard: true, params: {hours: 12}}
+    - {type: max_consecutive_days, hard: true, params: {days: 6}}
+    - {type: respect_unavailability, hard: true}
+    - {type: respect_preferences, hard: false, weight: 1}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      availability:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        record-exceptions:
+          - org.shiftify.rules.validation.application.AvailabilityUnavailable
+  retry:
+    instances:
+      availability:
+        max-attempts: 2
+        wait-duration: 200ms
+        retry-exceptions:
+          - org.shiftify.rules.validation.application.AvailabilityUnavailable
+  bulkhead:
+    instances:
+      availability:
+        max-concurrent-calls: 20
+        max-wait-duration: 0
