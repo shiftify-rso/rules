@@ -10,5 +10,5 @@ local_resource('rules-jar', 'bash ./gradlew bootJar && mkdir -p tilt-artifact &&
 docker_build('shiftify/rules', '.')
 
 k8s_resource('rules', labels=['rules'],
-             resource_deps=['rules-jar', 'rules-db-ready', 'availability', 'realm-shiftify-dev', 'gateway'],
+             resource_deps=['rules-jar', 'rules-db-ready', 'realm-shiftify-dev', 'gateway'],
              objects=['rules:httproute:shiftify-dev', 'rules-jwt:securitypolicy:shiftify-dev'])
