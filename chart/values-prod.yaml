@@ -1,0 +1,3 @@
+# AKS (Argo CD); image digest is managed by Argo CD Image Updater.
+replicas: 2
+# Set oidc.issuer to the public prod realm URL when the AKS environment is provisioned.

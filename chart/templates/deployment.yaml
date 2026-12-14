@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rules
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "rules.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "rules.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "rules.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: rules
+          image: {{ include "rules.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: grpc, containerPort: 9090}
+          env:
+            - name: RULES_DB_URL
+              value: jdbc:postgresql://{{ .Values.server }}-rw:5432/{{ .Values.service }}
+            - name: RULES_DB_USER
+              valueFrom: {secretKeyRef: {name: {{ .Values.service }}-db-app, key: username}}
+            - name: RULES_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.service }}-db-app, key: password}}
+            - name: RULES_JWT_ISSUER_URI
+              value: {{ required "Set oidc.issuer to the public Keycloak realm URL" .Values.oidc.issuer | quote }}
+            - name: RULES_JWT_JWK_SET_URI
+              value: {{ .Values.oidc.jwkSetUri | quote }}
+            - name: RULES_AVAILABILITY_BASE_URL
+              value: {{ .Values.availability.baseUrl | quote }}
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 2
+            failureThreshold: 90
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 3
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
