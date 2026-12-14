@@ -1,0 +1,210 @@
+openapi: 3.1.0
+info:
+  title: Shiftify Rules API
+  version: 0.2.0
+  description: >-
+    Tenant-scoped scheduling rules (general SPEC §3). A department rule overrides the global rule of its type, which
+    overrides the built-in default (GET /v1/rules/defaults). A disabled rule turns its type off at its scope.
+servers:
+  - url: /api/rules
+security:
+  - bearerAuth: []
+paths:
+  /v1/rules:
+    get:
+      operationId: listRules
+      summary: List rules, optionally including global rules for a department
+      parameters:
+        - in: query
+          name: department_id
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Configured organization rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Rule'}
+              example:
+                - id: 8f44361d-6d3e-4a56-926d-0e0492a4d8bc
+                  type: min_seniority_count
+                  scope: global
+                  department_id: null
+                  hard: false
+                  weight: 5
+                  params: {level: senior, count: 1}
+                  enabled: true
+                  built_in: false
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      operationId: createRule
+      summary: Add an organization rule (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RuleInput'}
+            example:
+              type: min_seniority_count
+              scope: global
+              hard: false
+              weight: 5
+              params: {level: senior, count: 1}
+      responses:
+        '201':
+          description: Rule created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Rule'}
+              example: {id: 8f44361d-6d3e-4a56-926d-0e0492a4d8bc, type: min_seniority_count, scope: global, department_id: null, hard: false, weight: 5, params: {level: senior, count: 1}, enabled: true, built_in: false}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /v1/rules/defaults:
+    get:
+      operationId: listDefaultRules
+      summary: Built-in defaults that apply when the organization has no rule of a type (admin or manager)
+      responses:
+        '200':
+          description: Default rules; ids are "default:<type>"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Rule'}
+              example:
+                - {id: 'default:max_hours_per_week', type: max_hours_per_week, scope: global, department_id: null, hard: true, weight: 0, params: {hours: 40}, enabled: true, built_in: true}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /v1/rules/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      operationId: getRule
+      summary: Read a rule (admin or manager)
+      responses:
+        '200':
+          description: Rule
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Rule'}
+              example: {id: 8f44361d-6d3e-4a56-926d-0e0492a4d8bc, type: min_seniority_count, scope: global, department_id: null, hard: false, weight: 5, params: {level: senior, count: 1}, enabled: true, built_in: false}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: replaceRule
+      summary: Replace a rule (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RuleInput'}
+      responses:
+        '200':
+          description: Rule replaced
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Rule'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      operationId: deleteRule
+      summary: Delete a rule (admin)
+      responses:
+        '204': {description: Rule deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    RuleType:
+      type: string
+      description: >-
+        Params per type. max_hours_per_day {hours: 0<h≤24}; max_hours_per_week {hours: 0<h≤168};
+        min_rest_between_shifts {hours: 0<h≤48}; max_consecutive_days {days: 1–31};
+        min_seniority_count / max_seniority_count {level: intern|junior|mid|senior, count: 0–50};
+        contract_hours_target {tolerance_hours: 0–168}; fair_distribution {kind: night|weekend|holiday};
+        required_skills, respect_unavailability, respect_preferences take none.
+        required_skills and respect_unavailability are always hard; respect_preferences, contract_hours_target and
+        fair_distribution always soft. Validate evaluates max_hours_per_day, max_hours_per_week,
+        min_rest_between_shifts, max_consecutive_days, respect_unavailability and respect_preferences; the others are
+        stored for later.
+      enum: [max_hours_per_day, max_hours_per_week, min_rest_between_shifts, max_consecutive_days, min_seniority_count,
+             max_seniority_count, required_skills, respect_unavailability, respect_preferences, contract_hours_target,
+             fair_distribution]
+    RuleInput:
+      type: object
+      required: [type, scope, hard]
+      properties:
+        type: {$ref: '#/components/schemas/RuleType'}
+        scope: {type: string, enum: [global, department]}
+        department_id: {type: [string, 'null'], format: uuid, description: Required for department scope, absent for global}
+        hard: {type: boolean}
+        weight: {type: number, minimum: 0, default: 0, description: Must be positive for a soft rule}
+        params: {type: object, default: {}}
+        enabled: {type: boolean, default: true}
+    Rule:
+      type: object
+      required: [id, type, scope, department_id, hard, weight, params, enabled, built_in]
+      properties:
+        id: {type: string, description: 'uuid, or "default:<type>" for a built-in default'}
+        type: {$ref: '#/components/schemas/RuleType'}
+        scope: {type: string, enum: [global, department]}
+        department_id: {type: [string, 'null'], format: uuid}
+        hard: {type: boolean}
+        weight: {type: number}
+        params: {type: object}
+        enabled: {type: boolean}
+        built_in: {type: boolean}
+    Problem:
+      type: object
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code:
+          type: string
+          enum: [UNKNOWN_TYPE, INVALID_SCOPE, HARD_REQUIRED, MUST_BE_HARD, MUST_BE_SOFT, INVALID_WEIGHT, INVALID_PARAMS,
+                 MALFORMED_REQUEST, ORGANIZATION_REQUIRED, RULE_NOT_FOUND, RULE_EXISTS, STORAGE_UNAVAILABLE]
+        field: {type: string, description: 'The input at fault, e.g. params.hours'}
+  responses:
+    BadRequest:
+      description: Invalid rule
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Bad Request, status: 400, detail: hours must be above 0 and at most 168., code: INVALID_PARAMS, field: params.hours}
+    Unauthorized:
+      description: Missing or invalid JWT
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Forbidden:
+      description: Caller lacks the role, or the token has no org_id (code ORGANIZATION_REQUIRED)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: Another rule of the same type already exists at this scope
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    NotFound:
+      description: Rule not found in this organization
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}

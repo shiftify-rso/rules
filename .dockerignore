@@ -1,0 +1,11 @@
+.git
+.gradle
+build/*
+!build/libs/
+build/libs/*
+!build/libs/rules-0.1.0-SNAPSHOT.jar
+out
+contracts
+chart
+scripts
+*.md
